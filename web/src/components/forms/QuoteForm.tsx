@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { Send, Info } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Send } from 'lucide-react';
 import { quoteFormSchema, type QuoteFormValues } from '@/lib/schemas/forms';
 
 interface QuoteFormProps {
@@ -11,20 +11,31 @@ interface QuoteFormProps {
 
 type FieldErrors = Partial<Record<keyof QuoteFormValues, string>>;
 
+interface InquiryApiResponse {
+  ok: boolean;
+  message?: string;
+  fieldErrors?: FieldErrors;
+}
+
+const INITIAL_VALUES = (serviceName: string): QuoteFormValues => ({
+  fullName: '',
+  email: '',
+  phone: '',
+  serviceName,
+  expectedDate: '',
+  location: '',
+  guestCount: '',
+  budget: '',
+  notes: '',
+});
+
 export function QuoteForm({ serviceName }: QuoteFormProps) {
-  const [values, setValues] = useState<QuoteFormValues>({
-    fullName: '',
-    email: '',
-    phone: '',
-    serviceName,
-    expectedDate: '',
-    location: '',
-    guestCount: '',
-    budget: '',
-    notes: '',
-  });
+  const [values, setValues] = useState<QuoteFormValues>(() => INITIAL_VALUES(serviceName));
+  const [honeypot, setHoneypot] = useState('');
   const [errors, setErrors] = useState<FieldErrors>({});
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ tone: 'success' | 'error'; message: string } | null>(
+    null,
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   function updateField<K extends keyof QuoteFormValues>(key: K, value: QuoteFormValues[K]) {
@@ -34,9 +45,9 @@ export function QuoteForm({ serviceName }: QuoteFormProps) {
     }
   }
 
-  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setStatusMessage(null);
+    setStatus(null);
     setIsSubmitting(true);
 
     const parsed = quoteFormSchema.safeParse({
@@ -58,10 +69,48 @@ export function QuoteForm({ serviceName }: QuoteFormProps) {
     }
 
     setErrors({});
-    setStatusMessage(
-      'Thông tin yêu cầu báo giá đã hợp lệ. Chức năng gửi email tự động hiện chưa được kích hoạt; vui lòng liên hệ trực tiếp qua các kênh ở trang Về chúng tôi để được phản hồi nhanh nhất.',
-    );
-    setIsSubmitting(false);
+
+    try {
+      const response = await fetch('/api/inquiry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'quote',
+          data: parsed.data,
+          honeypot,
+        }),
+      });
+
+      const result = (await response.json()) as InquiryApiResponse;
+      if (!response.ok || !result.ok) {
+        if (result.fieldErrors) {
+          setErrors(result.fieldErrors);
+        }
+        setStatus({
+          tone: 'error',
+          message:
+            result.message ??
+            'Không thể gửi yêu cầu báo giá lúc này. Vui lòng thử lại hoặc liên hệ trực tiếp.',
+        });
+        return;
+      }
+
+      setValues(INITIAL_VALUES(serviceName));
+      setStatus({
+        tone: 'success',
+        message:
+          result.message ??
+          'Yêu cầu báo giá của bạn đã được gửi thành công. Đội ngũ Brotherhood Event sẽ phản hồi sớm nhất.',
+      });
+    } catch {
+      setStatus({
+        tone: 'error',
+        message:
+          'Không thể kết nối tới máy chủ để gửi yêu cầu. Vui lòng kiểm tra mạng hoặc liên hệ trực tiếp qua các kênh khác.',
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   const inputClass =
@@ -69,6 +118,17 @@ export function QuoteForm({ serviceName }: QuoteFormProps) {
 
   return (
     <form onSubmit={handleSubmit} noValidate className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="hidden" aria-hidden="true">
+        <label htmlFor="quote-website">Website</label>
+        <input
+          id="quote-website"
+          type="text"
+          tabIndex={-1}
+          autoComplete="off"
+          value={honeypot}
+          onChange={(e) => setHoneypot(e.target.value)}
+        />
+      </div>
       <div className="flex flex-col gap-1">
         <label htmlFor="quote-fullName" className="font-label text-label-md text-ink-black">
           Họ và tên <span className="text-flame-red">*</span>
@@ -243,14 +303,22 @@ export function QuoteForm({ serviceName }: QuoteFormProps) {
         ) : null}
       </div>
 
-      {statusMessage ? (
+      {status ? (
         <div
-          role="status"
+          role={status.tone === 'error' ? 'alert' : 'status'}
           aria-live="polite"
-          className="sm:col-span-2 rounded-md border border-electric-blue/40 bg-primary-tint px-4 py-2 flex items-start gap-2 text-deep-ocean-blue"
+          className={
+            status.tone === 'success'
+              ? 'sm:col-span-2 rounded-md border border-emerald-500/40 bg-emerald-50 px-4 py-3 flex items-start gap-2 text-emerald-900'
+              : 'sm:col-span-2 rounded-md border border-flame-red/40 bg-red-50 px-4 py-3 flex items-start gap-2 text-flame-red'
+          }
         >
-          <Info className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
-          <p className="font-body text-body-sm">{statusMessage}</p>
+          {status.tone === 'success' ? (
+            <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+          ) : (
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+          )}
+          <p className="font-body text-body-sm">{status.message}</p>
         </div>
       ) : null}
 
@@ -260,7 +328,7 @@ export function QuoteForm({ serviceName }: QuoteFormProps) {
           disabled={isSubmitting}
           className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded bg-light-secondary text-light-on-secondary hover:bg-deep-ocean-blue disabled:opacity-60 font-label text-label-lg transition-colors duration-state-change"
         >
-          <span>Nhận báo giá</span>
+          <span>{isSubmitting ? 'Đang gửi...' : 'Nhận báo giá'}</span>
           <Send className="w-4 h-4" aria-hidden="true" />
         </button>
         <Link

@@ -1,20 +1,31 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
-import { Send, Info } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Send } from 'lucide-react';
 import { contactFormSchema, type ContactFormValues } from '@/lib/schemas/forms';
 
 type FieldErrors = Partial<Record<keyof ContactFormValues, string>>;
 
+interface InquiryApiResponse {
+  ok: boolean;
+  message?: string;
+  fieldErrors?: FieldErrors;
+}
+
+const INITIAL_VALUES: ContactFormValues = {
+  fullName: '',
+  email: '',
+  phone: '',
+  message: '',
+};
+
 export function ContactForm() {
-  const [values, setValues] = useState<ContactFormValues>({
-    fullName: '',
-    email: '',
-    phone: '',
-    message: '',
-  });
+  const [values, setValues] = useState<ContactFormValues>(INITIAL_VALUES);
+  const [honeypot, setHoneypot] = useState('');
   const [errors, setErrors] = useState<FieldErrors>({});
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ tone: 'success' | 'error'; message: string } | null>(
+    null,
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   function updateField<K extends keyof ContactFormValues>(key: K, value: ContactFormValues[K]) {
@@ -24,9 +35,9 @@ export function ContactForm() {
     }
   }
 
-  function handleSubmit(e: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    setStatusMessage(null);
+    setStatus(null);
     setIsSubmitting(true);
 
     const parsed = contactFormSchema.safeParse(values);
@@ -45,10 +56,48 @@ export function ContactForm() {
     }
 
     setErrors({});
-    setStatusMessage(
-      'Thông tin liên hệ đã hợp lệ. Chức năng gửi email tự động hiện chưa được kích hoạt; vui lòng sử dụng các kênh liên hệ hiển thị bên cạnh.',
-    );
-    setIsSubmitting(false);
+
+    try {
+      const response = await fetch('/api/inquiry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'contact',
+          data: parsed.data,
+          honeypot,
+        }),
+      });
+
+      const result = (await response.json()) as InquiryApiResponse;
+      if (!response.ok || !result.ok) {
+        if (result.fieldErrors) {
+          setErrors(result.fieldErrors);
+        }
+        setStatus({
+          tone: 'error',
+          message:
+            result.message ??
+            'Không thể gửi tin nhắn liên hệ lúc này. Vui lòng thử lại hoặc sử dụng các kênh liên hệ bên cạnh.',
+        });
+        return;
+      }
+
+      setValues(INITIAL_VALUES);
+      setStatus({
+        tone: 'success',
+        message:
+          result.message ??
+          'Tin nhắn liên hệ của bạn đã được gửi thành công. Chúng tôi sẽ phản hồi trong thời gian sớm nhất.',
+      });
+    } catch {
+      setStatus({
+        tone: 'error',
+        message:
+          'Không thể kết nối tới máy chủ để gửi tin nhắn. Vui lòng kiểm tra mạng hoặc sử dụng các kênh liên hệ bên cạnh.',
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   const inputClass =
@@ -56,6 +105,17 @@ export function ContactForm() {
 
   return (
     <form onSubmit={handleSubmit} noValidate className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="hidden" aria-hidden="true">
+        <label htmlFor="contact-website">Website</label>
+        <input
+          id="contact-website"
+          type="text"
+          tabIndex={-1}
+          autoComplete="off"
+          value={honeypot}
+          onChange={(e) => setHoneypot(e.target.value)}
+        />
+      </div>
       <div className="flex flex-col gap-1">
         <label htmlFor="contact-fullName" className="font-label text-label-md text-ink-black">
           Họ và tên <span className="text-flame-red">*</span>
@@ -140,14 +200,22 @@ export function ContactForm() {
         ) : null}
       </div>
 
-      {statusMessage ? (
+      {status ? (
         <div
-          role="status"
+          role={status.tone === 'error' ? 'alert' : 'status'}
           aria-live="polite"
-          className="sm:col-span-2 rounded-md border border-electric-blue/40 bg-primary-tint px-4 py-2 flex items-start gap-2 text-deep-ocean-blue"
+          className={
+            status.tone === 'success'
+              ? 'sm:col-span-2 rounded-md border border-emerald-500/40 bg-emerald-50 px-4 py-3 flex items-start gap-2 text-emerald-900'
+              : 'sm:col-span-2 rounded-md border border-flame-red/40 bg-red-50 px-4 py-3 flex items-start gap-2 text-flame-red'
+          }
         >
-          <Info className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
-          <p className="font-body text-body-sm">{statusMessage}</p>
+          {status.tone === 'success' ? (
+            <CheckCircle2 className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+          ) : (
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+          )}
+          <p className="font-body text-body-sm">{status.message}</p>
         </div>
       ) : null}
 
@@ -157,7 +225,7 @@ export function ContactForm() {
           disabled={isSubmitting}
           className="inline-flex items-center justify-center gap-2 px-8 py-4 rounded bg-light-secondary text-light-on-secondary hover:bg-deep-ocean-blue disabled:opacity-60 font-label text-label-lg transition-colors duration-state-change"
         >
-          <span>Gửi mail ngay</span>
+          <span>{isSubmitting ? 'Đang gửi...' : 'Gửi mail ngay'}</span>
           <Send className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
